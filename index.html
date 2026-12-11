@@ -1,445 +1,189 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Space Shooter - Life 3 Mode</title>
-    <style>
-        * {
-            box-sizing: border-box;
-            touch-action: none;
-            -webkit-touch-callout: none;
-            -webkit-user-select: none;
-        }
-        body, html {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background-color: #000;
-            position: fixed;
-        }
-        canvas {
-            display: block;
-            width: 100%;
-            height: 100%;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Space Shooter - 機竜ヴァルガド</title>
+<style>
+  *{box-sizing:border-box;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  body,html{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#020617;position:fixed;font-family:sans-serif}
+  #wrap{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  canvas{display:block;border-radius:12px;background:#0f172a;max-width:100vw;max-height:92vh}
+  #hint{color:#94a3b8;font-size:13px;margin-top:6px}
+</style>
 </head>
 <body>
-
-<canvas id="gameCanvas"></canvas>
-
+<div id="wrap">
+<canvas id="gc" width="400" height="520"></canvas>
+<div id="hint">タップでスタート／ドラッグで移動</div>
+</div>
 <script>
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
-
-function resizeCanvas() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-    joystick.baseX = 80;
-    joystick.baseY = canvas.height - 100;
-    joystick.stickX = joystick.baseX;
-    joystick.stickY = joystick.baseY;
-}
-window.addEventListener('resize', resizeCanvas);
-
-// --- ジョイスティックの設定 ---
-const joystick = {
-    baseX: 80, baseY: 0, baseRadius: 50,
-    stickX: 80, stickY: 0, stickRadius: 25,
-    active: false, touchId: null, vx: 0, vy: 0
-};
-
-// --- ゲーム状態・システム管理 ---
-let gameState = 'TITLE'; 
-let score = 0;
-let currentStage = 1;
-const maxStage = 3;
-let stageDefeatedCount = 0; 
-const stageTargetKills = 10; 
-
-let lastShotTime = 0;
-const shotInterval = 150; 
-const playerSpeed = 8;  // ★快適な移動スピードをキープ！
-
-// --- オブジェクト配列 ---
-const player = { 
-    x: 0, y: 0, size: 20, 
-    powerLevel: 1, 
-    lives: 3,           // ★ライフを3に設定
-    invincibleTime: 0   // 被弾後の無敵時間タイマー
-}; 
-
-let bullets = [];
-let enemies = [];
-let items = [];
-let particles = []; 
-
-let lastEnemyTime = 0;
-const enemyInterval = 600; // 元の緊張感のある出現頻度に戻す
-
-resizeCanvas();
-
-// --- タッチイベント ---
-window.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (gameState === 'TITLE' || gameState === 'GAMEOVER' || gameState === 'ALL_CLEAR') {
-        resetGame();
-        gameState = 'PLAYING';
-        return;
-    }
-    if (gameState === 'STAGE_CLEAR') {
-        startNextStage();
-        gameState = 'PLAYING';
-        return;
-    }
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        const dist = Math.hypot(touch.clientX - joystick.baseX, touch.clientY - joystick.baseY);
-        if (dist < joystick.baseRadius + 30 && !joystick.active) {
-            joystick.active = true;
-            joystick.touchId = touch.identifier;
-            updateJoystick(touch.clientX, touch.clientY);
-        }
-    }
-}, { passive: false });
-
-window.addEventListener('touchmove', (e) => {
-    e.preventDefault();
-    if (gameState !== 'PLAYING') return;
-    for (let i = 0; i < e.touches.length; i++) {
-        const touch = e.touches[i];
-        if (touch.identifier === joystick.touchId) {
-            updateJoystick(touch.clientX, touch.clientY);
-        }
-    }
-}, { passive: false });
-
-window.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-        const touch = e.changedTouches[i];
-        if (touch.identifier === joystick.touchId) {
-            joystick.active = false;
-            joystick.touchId = null;
-            joystick.stickX = joystick.baseX;
-            joystick.stickY = joystick.baseY;
-            joystick.vx = 0; joystick.vy = 0;
-        }
-    }
-}, { passive: false });
-
-function updateJoystick(touchX, touchY) {
-    const dx = touchX - joystick.baseX;
-    const dy = touchY - joystick.baseY;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= joystick.baseRadius) {
-        joystick.stickX = touchX; joystick.stickY = touchY;
-    } else {
-        joystick.stickX = joystick.baseX + (dx / dist) * joystick.baseRadius;
-        joystick.stickY = joystick.baseY + (dy / dist) * joystick.baseRadius;
-    }
-    joystick.vx = (joystick.stickX - joystick.baseX) / joystick.baseRadius;
-    joystick.vy = (joystick.stickY - joystick.baseY) / joystick.baseRadius;
-}
-
-function createExplosion(x, y, color) {
-    for (let i = 0; i < 8; i++) {
-        particles.push({
-            x: x, y: y,
-            vx: (Math.random() - 0.5) * 6,
-            vy: (Math.random() - 0.5) * 6,
-            size: Math.random() * 3 + 2,
-            life: 20,
-            color: color
-        });
-    }
-}
-
-// プレイヤーがダメージを受けた時の処理
-function playerHit() {
-    if (player.invincibleTime > 0) return; // 無敵中なら無視
-
-    player.lives--;
-    createExplosion(player.x, player.y, '#ff4500');
-
-    if (player.lives <= 0) {
-        gameState = 'GAMEOVER';
-    } else {
-        // 1.5秒間（約90フレーム）の無敵時間を付与
-        player.invincibleTime = 90;
-        // パワーダウンペナルティ（最低1）
-        if (player.powerLevel > 1) player.powerLevel--;
-    }
-}
-
-function startNextStage() {
-    currentStage++;
-    stageDefeatedCount = 0;
-    bullets = [];
-    enemies = [];
-    items = [];
-    player.x = canvas.width / 2;
-    player.y = canvas.height - 150;
-    player.invincibleTime = 60; // ステージ開始直後も少し無敵に
-}
-
-function resetGame() {
-    score = 0;
-    currentStage = 1;
-    stageDefeatedCount = 0;
-    player.powerLevel = 1;
-    player.lives = 3; // ライフリセット
-    player.invincibleTime = 0;
-    bullets = [];
-    enemies = [];
-    items = [];
-    particles = [];
-    player.x = canvas.width / 2;
-    player.y = canvas.height - 150;
-    lastShotTime = 0;
-    lastEnemyTime = 0;
-    joystick.active = false;
-    joystick.vx = 0; joystick.vy = 0;
-    joystick.stickX = joystick.baseX;
-    joystick.stickY = joystick.baseY;
-}
-
-function gameLoop(timestamp) {
-    update(timestamp);
-    draw();
-    requestAnimationFrame(gameLoop);
-}
-
-function update(timestamp) {
-    if (gameState !== 'PLAYING') return;
-
-    // 無敵タイマーのカウントダウン
-    if (player.invincibleTime > 0) {
-        player.invincibleTime--;
-    }
-
-    player.x += joystick.vx * playerSpeed;
-    player.y += joystick.vy * playerSpeed;
-    player.x = Math.max(player.size, Math.min(canvas.width - player.size, player.x));
-    player.y = Math.max(player.size, Math.min(canvas.height - player.size, player.y));
-
-    // ショット：アイテム強化制（1発 ➔ 2方向 ➔ 3方向）に戻す
-    if (timestamp - lastShotTime > shotInterval) {
-        if (player.powerLevel === 1) {
-            bullets.push({ x: player.x, y: player.y - player.size, vx: 0, vy: -12, size: 4 });
-        } else if (player.powerLevel === 2) {
-            bullets.push({ x: player.x - 10, y: player.y - player.size, vx: -1.5, vy: -12, size: 4 });
-            bullets.push({ x: player.x + 10, y: player.y - player.size, vx: 1.5, vy: -12, size: 4 });
-        } else {
-            bullets.push({ x: player.x, y: player.y - player.size, vx: 0, vy: -12, size: 4 });
-            bullets.push({ x: player.x - 15, y: player.y - player.size, vx: -3, vy: -11, size: 4 });
-            bullets.push({ x: player.x + 15, y: player.y - player.size, vx: 3, vy: -11, size: 4 });
-        }
-        lastShotTime = timestamp;
-    }
-
-    bullets.forEach((b, index) => {
-        b.x += b.vx;
-        b.y += b.vy;
-        if (b.y < 0 || b.x < 0 || b.x > canvas.width) bullets.splice(index, 1);
-    });
-
-    // 敵のスピード：元の手応えのある速度に戻す
-    const speedMultiplier = 1 + (currentStage - 1) * 0.4; 
-    if (timestamp - lastEnemyTime > (enemyInterval / speedMultiplier)) {
-        if (enemies.length + stageDefeatedCount < stageTargetKills) {
-            enemies.push({
-                x: Math.random() * (canvas.width - 40) + 20,
-                y: -20,
-                speed: (Math.random() * 2 + 3) * speedMultiplier, 
-                size: 15
-            });
-            lastEnemyTime = timestamp;
-        }
-    }
-
-    enemies.forEach((enemy, eIndex) => {
-        enemy.y += enemy.speed;
-
-        // 画面最下部に到達したらライフが減る（敵は消滅）
-        if (enemy.y > canvas.height) {
-            enemies.splice(eIndex, 1);
-            playerHit();
-            return;
-        }
-
-        // プレイヤーとの衝突判定
-        if (Math.hypot(enemy.x - player.x, enemy.y - player.y) < enemy.size + player.size) {
-            if (player.invincibleTime === 0) {
-                enemies.splice(eIndex, 1); // 当たった敵は消える
-                playerHit();
-                return;
-            }
-        }
-
-        bullets.forEach((bullet, bIndex) => {
-            if (Math.hypot(enemy.x - bullet.x, enemy.y - bullet.y) < enemy.size + bullet.size) {
-                createExplosion(enemy.x, enemy.y, '#f87171');
-                enemies.splice(eIndex, 1);
-                bullets.splice(bIndex, 1);
-                score += 10;
-                stageDefeatedCount++;
-
-                // アイテムドロップ率を元の25%に戻す
-                if (Math.random() < 0.25) {
-                    items.push({ x: enemy.x, y: enemy.y, speed: 2, size: 12 });
-                }
-
-                if (stageDefeatedCount >= stageTargetKills) {
-                    if (currentStage === maxStage) {
-                        gameState = 'ALL_CLEAR';
-                    } else {
-                        gameState = 'STAGE_CLEAR';
-                    }
-                }
-            }
-        });
-    });
-
-    items.forEach((item, index) => {
-        item.y += item.speed;
-        if (item.y > canvas.height) items.splice(index, 1);
-
-        if (Math.hypot(item.x - player.x, item.y - player.y) < item.size + player.size) {
-            items.splice(index, 1);
-            score += 50;
-            if (player.powerLevel < 3) player.powerLevel++;
-            createExplosion(player.x, player.y, '#facc15');
-        }
-    });
-
-    particles.forEach((p, index) => {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life--;
-        if (p.life <= 0) particles.splice(index, 1);
-    });
-}
-
-function draw() {
-    ctx.fillStyle = '#0f172a'; 
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    if (gameState === 'TITLE') {
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 28px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('SPACE SHOOTER', canvas.width / 2, canvas.height / 2 - 20);
-        ctx.font = '18px sans-serif';
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText('画面をタップしてスタート', canvas.width / 2, canvas.height / 2 + 30);
-        return;
-    }
-
-    if (gameState === 'GAMEOVER') {
-        ctx.fillStyle = '#ef4444';
-        ctx.font = 'bold 36px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
-        ctx.font = '18px sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height / 2 + 20);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText('タップしてリトライ', canvas.width / 2, canvas.height / 2 + 60);
-        return;
-    }
-
-    if (gameState === 'STAGE_CLEAR') {
-        ctx.fillStyle = '#4ade80';
-        ctx.font = 'bold 36px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(`STAGE ${currentStage} CLEAR!`, canvas.width / 2, canvas.height / 2 - 20);
-        ctx.font = '18px sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.fillText('タップして次のステージへ', canvas.width / 2, canvas.height / 2 + 30);
-        return;
-    }
-
-    if (gameState === 'ALL_CLEAR') {
-        ctx.fillStyle = '#facc15';
-        ctx.font = 'bold 36px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('VICTORY!', canvas.width / 2, canvas.height / 2 - 40);
-        ctx.fillStyle = '#fff';
-        ctx.font = '20px sans-serif';
-        ctx.fillText('全ステージクリア達成！', canvas.width / 2, canvas.height / 2 + 5);
-        ctx.fillText(`Total Score: ${score}`, canvas.width / 2, canvas.height / 2 + 40);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText('タップしてタイトルへ', canvas.width / 2, canvas.height / 2 + 90);
-        return;
-    }
-
-    bullets.forEach(b => {
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath(); ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2); ctx.fill();
-    });
-
-    // プレイヤー（機体）の描画（無敵時間はチカチカ点滅させる）
-    if (player.invincibleTime === 0 || Math.floor(player.invincibleTime / 4) % 2 === 0) {
-        ctx.fillStyle = player.powerLevel == 1 ? '#38bdf8' : (player.powerLevel == 2 ? '#a855f7' : '#f43f5e'); 
-        ctx.beginPath();
-        ctx.moveTo(player.x, player.y - player.size);
-        ctx.lineTo(player.x - player.size, player.y + player.size);
-        ctx.lineTo(player.x + player.size, player.y + player.size);
-        ctx.closePath(); ctx.fill();
-    }
-
-    enemies.forEach(e => {
-        ctx.fillStyle = '#f87171';
-        ctx.beginPath(); ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2); ctx.fill();
-    });
-
-    items.forEach(item => {
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(item.x - item.size/2, item.y - item.size/2, item.size, item.size);
-        ctx.fillStyle = '#000';
-        ctx.font = 'bold 10px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('P', item.x, item.y + 4);
-    });
-
-    particles.forEach(p => {
-        ctx.fillStyle = p.color;
-        ctx.fillRect(p.x, p.y, p.size, p.size);
-    });
-
-    // UI表示（ライフをハートマークで表現）
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.textAlign = 'left';
-    
-    let heartStr = '';
-    for(let i=0; i<player.lives; i++) heartStr += '❤️';
-    ctx.fillText(`LIFE: ${heartStr}`, 20, 40);
-    ctx.fillText(`STAGE: ${currentStage}`, 20, 65);
-    ctx.fillText(`SCORE: ${score}`, 20, 90);
-    
-    ctx.fillStyle = 'rgba(255,255,255,0.2)';
-    ctx.fillRect(20, 105, 100, 6);
-    ctx.fillStyle = '#4ade80';
-    ctx.fillRect(20, 105, (stageDefeatedCount / stageTargetKills) * 100, 6);
-
-    ctx.beginPath();
-    ctx.arc(joystick.baseX, joystick.baseY, joystick.baseRadius, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)'; ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(joystick.stickX, joystick.stickY, joystick.stickRadius, 0, Math.PI * 2);
-    ctx.fillStyle = joystick.active ? 'rgba(56, 189, 248, 0.6)' : 'rgba(255, 255, 255, 0.4)';
-    ctx.fill();
-}
-
-requestAnimationFrame(gameLoop);
+const c=document.getElementById('gc'),x=c.getContext('2d');
+function fit(){const s=Math.min(innerWidth/400,(innerHeight-40)/520);c.style.width=(400*s)+'px';c.style.height=(520*s)+'px'}
+addEventListener('resize',fit);fit();
+let st='TITLE',score=0,stage=1,kills=0,combo=0,comboT=0,lastShot=0,lastEnemy=0,shake=0,flash=0,warn=0;
+const P={x:200,y:440,size:15,power:1,lives:4,inv:0};
+let B=[],E=[],EB=[],I=[],Pa=[],drag=null,boss=null;
+const stars=Array.from({length:90},()=>({x:Math.random()*400,y:Math.random()*520,s:Math.random()*2+.5,v:Math.random()*2+1}));
+function reset(){score=0;stage=1;kills=0;combo=0;P.power=1;P.lives=4;P.inv=0;B=[];E=[];EB=[];I=[];Pa=[];boss=null;warn=0;P.x=200;P.y=440}
+function boom(px,py,col,n){for(let i=0;i<(n||10);i++)Pa.push({x:px,y:py,vx:(Math.random()-.5)*7,vy:(Math.random()-.5)*7,s:Math.random()*3+2,l:24,col})}
+function hit(){if(P.inv>0)return;P.lives--;combo=0;shake=9;flash=5;boom(P.x,P.y,'#ff4500',15);if(P.lives<=0)st='OVER';else{P.inv=110;if(P.power>1)P.power--}}
+function pos(e){const r=c.getBoundingClientRect();return{x:(e.clientX-r.left)*400/r.width,y:(e.clientY-r.top)*520/r.height}}
+c.addEventListener('pointerdown',e=>{e.preventDefault();if(st!=='PLAY'){if(st==='CLEAR'){stage++;kills=0;B=[];E=[];EB=[];I=[];boss=null;warn=0;P.x=200;P.y=440;P.inv=70}else reset();st='PLAY';return}drag=pos(e)});
+c.addEventListener('pointermove',e=>{if(drag)drag=pos(e)});
+addEventListener('pointerup',()=>drag=null);
+function upd(t){stars.forEach(s=>{s.y+=s.v*(st==='PLAY'?2:1);if(s.y>520){s.y=0;s.x=Math.random()*400}});
+if(st!=='PLAY')return;if(P.inv>0)P.inv--;if(shake>0)shake--;if(flash>0)flash--;if(warn>0)warn--;
+if(comboT>0&&--comboT===0)combo=0;
+if(drag){P.x+=(drag.x-P.x)*.32;P.y+=(drag.y-50-P.y)*.32}
+P.x=Math.max(P.size,Math.min(400-P.size,P.x));P.y=Math.max(P.size,Math.min(520-P.size,P.y));
+if(t-lastShot>135){lastShot=t;const mk=(dx,vx)=>B.push({x:P.x+dx,y:P.y-16,vx,vy:-13});
+if(P.power===1)mk(0,0);else if(P.power===2){mk(-10,-1.5);mk(10,1.5)}
+else if(P.power===3){mk(0,0);mk(-15,-3);mk(15,3)}
+else{mk(-6,-.6);mk(6,.6);mk(-18,-3.5);mk(18,3.5);mk(0,0)}}
+B=B.filter(b=>{b.x+=b.vx;b.y+=b.vy;return b.y>-10&&b.x>-10&&b.x<410});
+const mult=1+(stage-1)*.32;
+if(!boss&&kills>=10){boss={x:200,y:-80,hp:30+stage*18,maxhp:30+stage*18,t:0,dir:1};E=[];warn=110;shake=8}
+if(!boss&&t-lastEnemy>700/mult){lastEnemy=t;const r=Math.random();
+E.push({x:Math.random()*360+20,y:-20,sp:(Math.random()*1.8+2.6)*mult,size:15,type:r<.22?'zig':r<.4?'shoot':'norm',t:Math.random()*100,hp:r<.4?2:1})}
+E=E.filter(en=>{en.t++;en.y+=en.sp;if(en.type==='zig')en.x+=Math.sin(en.t*.11)*2.8;
+if(en.type==='shoot'&&en.t%150===0){const a=Math.atan2(P.y-en.y,P.x-en.x);EB.push({x:en.x,y:en.y,vx:Math.cos(a)*3.6,vy:Math.sin(a)*3.6})}
+if(en.y>530){hit();return false}
+if(Math.hypot(en.x-P.x,en.y-P.y)<en.size+P.size-3&&P.inv===0){hit();return false}
+for(let i=0;i<B.length;i++){if(Math.hypot(en.x-B[i].x,en.y-B[i].y)<en.size+5){B.splice(i,1);
+if(--en.hp>0){boom(en.x,en.y,'#fca5a5',4);return true}
+boom(en.x,en.y,'#f87171');combo++;comboT=160;score+=10+combo*2;kills++;
+if(Math.random()<.25)I.push({x:en.x,y:en.y,kind:Math.random()<.25?'L':'P'});return false}}return true});
+if(boss){boss.t++;if(boss.y<110)boss.y+=1.7;else{boss.x+=boss.dir*(1.05+stage*.25);if(boss.x<90||boss.x>310)boss.dir*=-1}
+const hx=boss.x+Math.sin(boss.t*.05)*16,hy=boss.y+34;
+if(boss.y>60&&boss.t%80===0)for(let k=-1;k<=1;k++){const a=Math.atan2(P.y-hy,P.x-hx)+k*.3;EB.push({x:hx,y:hy+16,vx:Math.cos(a)*3.8,vy:Math.sin(a)*3.8,fire:true})}
+if(boss.y>60&&boss.t%280===0)for(let k=0;k<12;k++){const a=k/12*Math.PI*2+boss.t*.05;EB.push({x:boss.x,y:boss.y,vx:Math.cos(a)*2.8,vy:Math.sin(a)*2.8})}
+if(Math.hypot(boss.x-P.x,boss.y-P.y)<54+P.size&&P.inv===0)hit();
+for(let i=B.length-1;i>=0;i--){if(Math.hypot(boss.x-B[i].x,boss.y-B[i].y)<58){B.splice(i,1);boss.hp--;boom(boss.x+(Math.random()-.5)*70,boss.y+30,'#facc15',3);
+if(boss.hp<=0){boom(boss.x,boss.y,'#f43f5e',70);boom(boss.x,boss.y,'#facc15',50);boom(boss.x,boss.y,'#e2e8f0',30);shake=18;flash=8;score+=500+stage*200;boss=null;EB=[];
+st=stage>=3?'WIN':'CLEAR';break}}}}
+EB=EB.filter(b=>{b.x+=b.vx;b.y+=b.vy;if(b.y>530||b.y<-10||b.x<-10||b.x>410)return false;
+if(Math.hypot(b.x-P.x,b.y-P.y)<P.size-4){hit();return false}return true});
+I=I.filter(it=>{it.y+=2.4;if(it.y>530)return false;
+if(Math.hypot(it.x-P.x,it.y-P.y)<13+P.size){score+=50;
+if(it.kind==='L'){if(P.lives<5)P.lives++}else if(P.power<4)P.power++;
+boom(P.x,P.y,it.kind==='L'?'#4ade80':'#facc15',14);return false}return true});
+Pa=Pa.filter(p=>{p.x+=p.vx;p.y+=p.vy;return--p.l>0})}
+function drawBoss(b){const t=b.t,flap=Math.sin(t*.07)*12,hurt=b.hp<b.maxhp*.3;
+const sway=Math.sin(t*.05)*16;
+x.save();x.translate(b.x,b.y);
+// tail (curling behind, top)
+x.strokeStyle='#14532d';x.lineWidth=13;x.lineCap='round';
+x.beginPath();x.moveTo(0,-30);x.quadraticCurveTo(46,-64,26,-92+Math.sin(t*.06)*6);x.stroke();
+x.fillStyle='#166534';x.beginPath();x.moveTo(26,-92+Math.sin(t*.06)*6);x.lineTo(12,-108+Math.sin(t*.06)*6);x.lineTo(40,-104+Math.sin(t*.06)*6);x.closePath();x.fill();
+// wings with membrane
+for(const s of[-1,1]){x.save();x.scale(s,1);
+const g=x.createLinearGradient(0,0,120,40);g.addColorStop(0,'#14532d');g.addColorStop(.6,'#166534');g.addColorStop(1,'rgba(124,58,237,.85)');
+x.fillStyle=g;x.beginPath();
+x.moveTo(14,-18);x.quadraticCurveTo(58,-52-flap,112,-44-flap);
+x.quadraticCurveTo(92,-22-flap*.6,96,-6-flap*.4);
+x.quadraticCurveTo(76,-14,72,2);
+x.quadraticCurveTo(54,-6,48,10);
+x.quadraticCurveTo(30,2,18,16);x.closePath();x.fill();
+x.strokeStyle='rgba(74,222,128,.65)';x.lineWidth=2;x.stroke();
+// wing bones
+x.strokeStyle='#052e16';x.lineWidth=4;x.beginPath();x.moveTo(14,-18);x.quadraticCurveTo(58,-52-flap,112,-44-flap);x.stroke();
+x.lineWidth=3;x.beginPath();x.moveTo(40,-34-flap*.7);x.quadraticCurveTo(70,-26-flap*.5,96,-6-flap*.4);
+x.moveTo(34,-26-flap*.6);x.quadraticCurveTo(56,-14,72,2);x.stroke();
+// wing claw
+x.fillStyle='#f8fafc';x.beginPath();x.moveTo(108,-48-flap);x.lineTo(124,-40-flap);x.lineTo(106,-34-flap);x.closePath();x.fill();
+x.restore()}
+// body
+const bg=x.createRadialGradient(-10,-14,8,0,0,60);bg.addColorStop(0,'#22c55e');bg.addColorStop(.55,'#14532d');bg.addColorStop(1,'#052e16');
+x.fillStyle=bg;x.beginPath();x.ellipse(0,0,40,52,0,0,7);x.fill();
+x.strokeStyle='#052e16';x.lineWidth=2;x.stroke();
+// belly scales
+x.fillStyle='rgba(254,243,199,.9)';
+for(let i=0;i<5;i++){const w=22-i*2.4,y=-6+i*13;x.beginPath();x.ellipse(0,y,w,7,0,0,7);x.fill();
+x.strokeStyle='rgba(146,64,14,.5)';x.lineWidth=1;x.stroke()}
+// back spikes
+x.fillStyle='#fef3c7';for(let i=0;i<4;i++){const y=-44+i*16;x.beginPath();x.moveTo(-7,y);x.lineTo(0,y-16);x.lineTo(7,y);x.closePath();x.fill()}
+// legs with claws
+for(const s of[-1,1]){x.strokeStyle='#14532d';x.lineWidth=11;x.lineCap='round';
+x.beginPath();x.moveTo(s*30,30);x.quadraticCurveTo(s*52,44,s*48,62);x.stroke();
+x.fillStyle='#f8fafc';for(let k=-1;k<=1;k++){x.beginPath();x.moveTo(s*48+k*8-3,62);x.lineTo(s*48+k*8+3,62);x.lineTo(s*48+k*8,74);x.closePath();x.fill()}}
+// neck
+x.strokeStyle='#166534';x.lineWidth=24;x.lineCap='round';
+x.beginPath();x.moveTo(0,26);x.quadraticCurveTo(sway*.4,44,sway,34);x.stroke();
+x.strokeStyle='rgba(74,222,128,.5)';x.lineWidth=3;
+x.beginPath();x.moveTo(-9,30);x.quadraticCurveTo(sway*.4-8,46,sway-9,38);x.stroke();
+// head
+x.save();x.translate(sway,40);
+const jaw=6+Math.max(0,Math.sin(t*.09))*7;
+// horns sweeping back
+for(const s of[-1,1]){x.fillStyle='#fef3c7';x.beginPath();
+x.moveTo(s*10,-16);x.quadraticCurveTo(s*34,-34,s*44,-16);x.quadraticCurveTo(s*26,-20,s*16,-6);x.closePath();x.fill();
+// ear fins
+x.fillStyle='rgba(124,58,237,.85)';x.beginPath();x.moveTo(s*16,-6);x.lineTo(s*34,2);x.lineTo(s*16,8);x.closePath();x.fill()}
+// skull
+const hg=x.createRadialGradient(-6,-10,4,0,0,34);hg.addColorStop(0,'#4ade80');hg.addColorStop(.6,'#166534');hg.addColorStop(1,'#052e16');
+x.fillStyle=hg;x.beginPath();x.moveTo(-17,-14);x.quadraticCurveTo(0,-26,17,-14);
+x.quadraticCurveTo(20,2,12,10);x.lineTo(-12,10);x.quadraticCurveTo(-20,2,-17,-14);x.closePath();x.fill();
+// snout (upper jaw)
+x.fillStyle='#15803d';x.beginPath();x.moveTo(-13,6);x.lineTo(13,6);x.lineTo(9,20);x.lineTo(-9,20);x.closePath();x.fill();
+x.fillStyle='#052e16';x.beginPath();x.arc(-5,15,2.2,0,7);x.arc(5,15,2.2,0,7);x.fill();
+// mouth interior + lower jaw
+x.fillStyle='#7f1d1d';x.beginPath();x.moveTo(-11,20);x.lineTo(11,20);x.lineTo(7,20+jaw);x.lineTo(-7,20+jaw);x.closePath();x.fill();
+x.fillStyle='#166534';x.beginPath();x.moveTo(-10,20+jaw);x.lineTo(10,20+jaw);x.lineTo(6,28+jaw);x.lineTo(-6,28+jaw);x.closePath();x.fill();
+// fangs
+x.fillStyle='#fff';for(const s of[-1,1]){x.beginPath();x.moveTo(s*9-3,20);x.lineTo(s*9+3,20);x.lineTo(s*9,31);x.closePath();x.fill();
+x.beginPath();x.moveTo(s*5-2,20+jaw);x.lineTo(s*5+2,20+jaw);x.lineTo(s*5,13+jaw);x.closePath();x.fill()}
+// fire glow in mouth
+x.shadowColor='#f97316';x.shadowBlur=16;x.fillStyle='rgba(251,146,60,.9)';
+x.beginPath();x.arc(0,20+jaw/2,4+Math.sin(t*.3)*1.5,0,7);x.fill();x.shadowBlur=0;
+// eyes
+x.shadowColor='#facc15';x.shadowBlur=12;x.fillStyle=hurt&&Math.floor(t/6)%2?'#fff':'#facc15';
+for(const s of[-1,1]){x.beginPath();x.ellipse(s*10,-6,5,6.5,0,0,7);x.fill()}
+x.shadowBlur=0;x.fillStyle='#000';
+for(const s of[-1,1]){x.beginPath();x.ellipse(s*10,-5,1.6,5,0,0,7);x.fill()}
+// brow ridges
+x.strokeStyle='#052e16';x.lineWidth=4;x.lineCap='round';
+for(const s of[-1,1]){x.beginPath();x.moveTo(s*3,-14);x.lineTo(s*16,-11);x.stroke()}
+x.restore();
+if(hurt&&t%9===0)boom(b.x+(Math.random()-.5)*70,b.y+(Math.random()-.5)*60,'#f97316',2);
+x.restore();
+x.fillStyle='rgba(255,255,255,.25)';x.fillRect(60,14,280,10);
+x.fillStyle='#ef4444';x.fillRect(60,14,280*Math.max(0,b.hp)/b.maxhp,10);
+x.strokeStyle='#facc15';x.lineWidth=1;x.strokeRect(60,14,280,10);
+x.fillStyle='#facc15';x.font='bold 13px sans-serif';x.textAlign='center';
+x.fillText('⚠ 古竜ヴァルガド ⚠',200,42)}
+function draw(){x.save();if(shake>0)x.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+x.fillStyle='#0f172a';x.fillRect(-20,-20,440,560);
+x.fillStyle='#e2e8f0';stars.forEach(s=>x.fillRect(s.x,s.y,s.s,s.s*2));
+x.textAlign='center';
+if(st!=='PLAY'){x.fillStyle='#fff';x.font='bold 30px sans-serif';
+x.fillText(st==='TITLE'?'SPACE SHOOTER':st==='OVER'?'GAME OVER':st==='WIN'?'VICTORY!':'STAGE '+stage+' CLEAR!',200,240);
+x.font='16px sans-serif';x.fillStyle='#38bdf8';
+x.fillText(st==='TITLE'?'タップしてスタート':st==='CLEAR'?'タップして次のステージへ':'Score: '+score+'　タップしてリトライ',200,285);x.restore();return}
+x.fillStyle='#fde047';B.forEach(b=>{x.beginPath();x.arc(b.x,b.y,4.5,0,7);x.fill()});
+EB.forEach(b=>{if(b.fire){x.shadowColor='#f97316';x.shadowBlur=10;x.fillStyle='#fb923c'}else{x.shadowBlur=0;x.fillStyle='#fb7185'}
+x.beginPath();x.arc(b.x,b.y,b.fire?6:5,0,7);x.fill()});x.shadowBlur=0;
+if(P.inv===0||Math.floor(P.inv/4)%2===0){x.fillStyle=['','#38bdf8','#a855f7','#f43f5e','#facc15'][P.power];
+x.beginPath();x.moveTo(P.x,P.y-P.size-4);x.lineTo(P.x-P.size,P.y+P.size);x.lineTo(P.x,P.y+P.size-6);x.lineTo(P.x+P.size,P.y+P.size);x.closePath();x.fill();
+x.fillStyle='rgba(56,189,248,.7)';x.beginPath();x.moveTo(P.x-6,P.y+P.size);x.lineTo(P.x,P.y+P.size+10+Math.random()*8);x.lineTo(P.x+6,P.y+P.size);x.closePath();x.fill()}
+E.forEach(en=>{x.fillStyle=en.type==='zig'?'#c084fc':en.type==='shoot'?'#fb923c':'#f87171';
+x.beginPath();x.arc(en.x,en.y,en.size,0,7);x.fill();
+x.fillStyle='#0f172a';x.beginPath();x.arc(en.x-5,en.y-3,3,0,7);x.arc(en.x+5,en.y-3,3,0,7);x.fill()});
+if(boss)drawBoss(boss);
+I.forEach(it=>{x.fillStyle=it.kind==='L'?'#4ade80':'#facc15';x.fillRect(it.x-12,it.y-12,24,24);
+x.fillStyle='#000';x.font='bold 14px sans-serif';x.fillText(it.kind,it.x,it.y+5)});
+Pa.forEach(p=>{x.fillStyle=p.col;x.fillRect(p.x,p.y,p.s,p.s)});
+x.fillStyle='#fff';x.font='bold 15px sans-serif';x.textAlign='left';
+x.fillText('LIFE: '+'❤️'.repeat(Math.max(0,P.lives)),16,30);
+x.fillText('STAGE: '+stage+'　SCORE: '+score,16,54);
+if(combo>=3){x.fillStyle='#facc15';x.font='bold 20px sans-serif';x.fillText(combo+' COMBO!',16,84)}
+x.fillStyle='rgba(255,255,255,.2)';x.fillRect(16,94,100,6);
+x.fillStyle='#4ade80';x.fillRect(16,94,Math.min(10,kills)/10*100,6);
+if(warn>0&&Math.floor(warn/8)%2===0){x.fillStyle='rgba(220,38,38,.85)';x.fillRect(0,226,400,64);
+x.fillStyle='#fff';x.font='bold 34px sans-serif';x.textAlign='center';x.fillText('⚠ WARNING ⚠',200,270)}
+if(flash>0){x.fillStyle='rgba(239,68,68,.25)';x.fillRect(-20,-20,440,560)}
+x.restore()}
+function loop(t){upd(t);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
 </script>
-
 </body>
 </html>
